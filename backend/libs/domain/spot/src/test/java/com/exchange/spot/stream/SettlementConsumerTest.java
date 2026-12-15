@@ -1,0 +1,147 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.spot.stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.exchange.marketdata.stream.WsMessage;
+import com.exchange.wallet.asset.AssetNames;
+import com.exchange.common.id.Ulid;
+import com.exchange.common.kafka.Topics;
+import com.exchange.contracts.spot.v1.BalanceChanged;
+import com.exchange.contracts.spot.v1.FillSettled;
+import com.exchange.contracts.spot.v1.Settlement;
+import com.exchange.contracts.spot.v1.Side;
+import com.google.protobuf.ByteString;
+import java.util.Optional;
+import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class SettlementConsumerTest {
+
+    private static final long USER = 42L;
+    private static final long ASSET_ID = 7L;
+    private static final long ONE = 100_000_000L;
+
+    @Mock
+    private UserFanout sockets;
+
+    @Mock
+    private AssetNames assetNames;
+
+    private SettlementConsumer consumer;
+
+    @BeforeEach
+    void setUp() {
+        consumer = new SettlementConsumer(sockets, assetNames);
+    }
+
+    @Test
+    void abalanceChangeGoesToItsOwnerWithTheAssetNamed() {
+        when(assetNames.of(ASSET_ID)).thenReturn(Optional.of("USDT"));
+
+        consume(Settlement.newBuilder()
+                .setUserId(USER)
+                .setBalanceChanged(BalanceChanged.newBuilder()
+                        .setAssetId(ASSET_ID).setFree(900 * ONE).setLocked(100 * ONE)
+                        .setVersion(6))
+                .build());
+
+        BalanceChangedData data = (BalanceChangedData) captureFor(USER, "balanceChanged").data();
+        assertThat(data.asset()).isEqualTo("USDT");
+        assertThat(data.free()).isEqualTo("900");
+        assertThat(data.locked()).isEqualTo("100");
+        assertThat(data.version()).isEqualTo(6L);
+    }
+
+    @Test
+    void abalanceChangeForAnUnknownAssetIsDropped() {
+        when(assetNames.of(ASSET_ID)).thenReturn(Optional.empty());
+
+        consume(balanceChange(6));
+
+        verify(sockets, never()).sendTo(anyLong(), any());
+    }
+
+    @Test
+    void amakerRebateReachesTheClientAsANegativeFee() {
+        when(assetNames.of(ASSET_ID)).thenReturn(Optional.of("BTC"));
+
+        consume(Settlement.newBuilder()
+                .setUserId(USER)
+                .setFillSettled(fill(-2_000L))
+                .build());
+
+        FillData data = (FillData) captureFor(USER, "fill").data();
+        assertThat(data.fee()).startsWith("-");
+        assertThat(data.feeAsset()).isEqualTo("BTC");
+        assertThat(data.isMaker()).isTrue();
+        assertThat(data.side()).isEqualTo("SELL");
+    }
+
+    @Test
+    void afillWithNoFeeAssetStillReachesTheClient() {
+        when(assetNames.of(anyLong())).thenReturn(Optional.empty());
+
+        consume(Settlement.newBuilder().setUserId(USER).setFillSettled(fill(0L)).build());
+
+        FillData data = (FillData) captureFor(USER, "fill").data();
+        assertThat(data.fee()).isEqualTo("0");
+        assertThat(data.feeAsset()).isNull();
+    }
+
+    @Test
+    void amalformedRecordIsSkipped() {
+        consumer.onSettlement(new ConsumerRecord<>(Topics.SPOT_SETTLEMENTS, 0, 0L, "1",
+                new byte[] {(byte) 0xFF, (byte) 0xFF, (byte) 0xFF}));
+
+        verify(sockets, never()).sendTo(anyLong(), any());
+    }
+
+    private void consume(Settlement settlement) {
+        consumer.onSettlement(new ConsumerRecord<>(Topics.SPOT_SETTLEMENTS, 0, 0L,
+                Long.toString(settlement.getUserId()), settlement.toByteArray()));
+    }
+
+    private WsMessage<?> captureFor(long userId, String type) {
+        ArgumentCaptor<WsMessage<?>> frame = ArgumentCaptor.captor();
+        verify(sockets).sendTo(eq(userId), frame.capture());
+        assertThat(frame.getValue().type()).isEqualTo(type);
+        return frame.getValue();
+    }
+
+    private static Settlement balanceChange(long version) {
+        return Settlement.newBuilder()
+                .setUserId(USER)
+                .setBalanceChanged(BalanceChanged.newBuilder()
+                        .setAssetId(ASSET_ID).setFree(ONE).setLocked(0).setVersion(version))
+                .build();
+    }
+
+    private static FillSettled fill(long fee) {
+        return FillSettled.newBuilder()
+                .setTradeId(ByteString.copyFrom(Ulid.toBytes(UUID.randomUUID())))
+                .setOrderId(ByteString.copyFrom(Ulid.toBytes(UUID.randomUUID())))
+                .setSymbol("BTCUSDT")
+                .setPrice(100 * ONE)
+                .setQuantity(ONE)
+                .setQuoteQuantity(100 * ONE)
+                .setSide(Side.SIDE_SELL)
+                .setIsMaker(true)
+                .setFee(fee)
+                .setFeeAssetId(fee == 0 ? 0 : ASSET_ID)
+                .build();
+    }
+}

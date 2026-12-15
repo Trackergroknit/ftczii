@@ -1,0 +1,90 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import logging
+from typing import Any
+
+import httpx
+import websockets
+
+__all__ = ["BinanceClient"]
+
+
+class BinanceClient:
+
+    REST_URL = "https://api.binance.com"
+    STREAM_URL = "wss://stream.binance.com:9443"
+
+    def __init__(self, *, request_timeout: float = 10.0):
+        self.request_timeout = request_timeout
+        self._session = None
+        self._logger = logging.getLogger(self.__class__.__name__)
+
+    @classmethod
+    async def create(cls, **options: Any) -> "BinanceClient":
+        client = cls(**options)
+        await client._init_session()
+        return client
+
+    async def _init_session(self) -> None:
+        if self._session is None or self._session.is_closed:
+            self._session = httpx.AsyncClient(timeout=self.request_timeout)
+
+    async def close(self) -> None:
+        if self._session is not None and not self._session.is_closed:
+            await self._session.aclose()
+
+    async def _request(self, method: str, path: str, params: dict | None = None) -> Any:
+        if self._session is None or self._session.is_closed:
+            await self._init_session()
+        params = {k: v for k, v in (params or {}).items() if v is not None}
+        response = await self._session.request(method, self.REST_URL + path, params=params)
+        if response.status_code != 200:
+            self._logger.error("feed request failed: %s %s -> %s %s",
+                               method, path, response.status_code, response.text[:200])
+        response.raise_for_status()
+        return response.json()
+
+    async def get_exchange_info(self, symbol: str | None = None) -> dict:
+        return await self._request("GET", "/api/v3/exchangeInfo", {"symbol": symbol})
+
+    async def get_ticker_price(self, symbol: str | None = None) -> Any:
+        return await self._request("GET", "/api/v3/ticker/price", {"symbol": symbol})
+
+    async def get_ticker_book(self, symbol: str | None = None) -> Any:
+        return await self._request("GET", "/api/v3/ticker/bookTicker", {"symbol": symbol})
+
+    async def get_depth(self, symbol: str, limit: int | None = None) -> dict:
+        return await self._request("GET", "/api/v3/depth", {"symbol": symbol, "limit": limit})
+
+    async def get_recent_trades(self, symbol: str, limit: int | None = None) -> list[dict]:
+        return await self._request("GET", "/api/v3/trades", {"symbol": symbol, "limit": limit})
+
+    async def get_klines(self, symbol: str, interval: str, limit: int | None = None,
+                         start_time: int | None = None, end_time: int | None = None) -> list[list]:
+        return await self._request("GET", "/api/v3/klines", {
+            "symbol": symbol, "interval": interval, "limit": limit,
+            "startTime": start_time, "endTime": end_time})
+
+    async def ws_trade(self, symbol: str):
+        return await self._connect_websocket(f"{self.STREAM_URL}/ws/{symbol.lower()}@trade")
+
+    async def ws_agg_trade(self, symbol: str):
+        return await self._connect_websocket(f"{self.STREAM_URL}/ws/{symbol.lower()}@aggTrade")
+
+    async def ws_book_ticker(self, symbol: str):
+        return await self._connect_websocket(f"{self.STREAM_URL}/ws/{symbol.lower()}@bookTicker")
+
+    async def ws_mini_ticker(self, symbol: str):
+        return await self._connect_websocket(f"{self.STREAM_URL}/ws/{symbol.lower()}@miniTicker")
+
+    async def ws_klines(self, symbol: str, interval: str):
+        return await self._connect_websocket(f"{self.STREAM_URL}/ws/{symbol.lower()}@kline_{interval}")
+
+    async def ws_depth(self, symbol: str, levels: int = 20, speed_ms: int = 100):
+        return await self._connect_websocket(
+            f"{self.STREAM_URL}/ws/{symbol.lower()}@depth{levels}@{speed_ms}ms")
+
+    async def ws_combined(self, streams: list[str]):
+        return await self._connect_websocket(f"{self.STREAM_URL}/stream?streams={'/'.join(streams)}")
+
+    async def _connect_websocket(self, url: str):
+        return await websockets.connect(url, ping_interval=20, close_timeout=1)

@@ -1,0 +1,46 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.marketdata.candle;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+
+class CandleIntervalTest {
+
+    @Test
+    void monthBucketsAreCalendarMonthsInUtc() {
+        Instant at = Instant.parse("2026-02-17T13:47:05Z");
+        assertThat(CandleInterval.ONE_MONTH.bucketStart(at)).isEqualTo(Instant.parse("2026-02-01T00:00:00Z"));
+        assertThat(CandleInterval.ONE_MONTH.next(Instant.parse("2026-02-01T00:00:00Z"))).isEqualTo(Instant.parse("2026-03-01T00:00:00Z"));
+        assertThat(CandleInterval.ONE_MONTH.previous(Instant.parse("2026-03-01T00:00:00Z"))).isEqualTo(Instant.parse("2026-02-01T00:00:00Z"));
+        assertThat(CandleInterval.EIGHT_HOURS.next(Instant.parse("2026-02-17T08:00:00Z"))).isEqualTo(Instant.parse("2026-02-17T16:00:00Z"));
+        assertThat(CandleInterval.THIRTY_MINUTES.bucketStart(at)).isEqualTo(Instant.parse("2026-02-17T13:30:00Z"));
+    }
+
+    @Test
+    void bucketStartFloorsToTheIntervalBoundary() {
+        Instant at = Instant.parse("2026-09-05T14:37:42.913Z");
+
+        assertThat(CandleInterval.ONE_MINUTE.bucketStart(at))
+                .isEqualTo(Instant.parse("2026-09-05T14:37:00Z"));
+        assertThat(CandleInterval.FIVE_MINUTES.bucketStart(at))
+                .isEqualTo(Instant.parse("2026-09-05T14:35:00Z"));
+        assertThat(CandleInterval.FIFTEEN_MINUTES.bucketStart(at))
+                .isEqualTo(Instant.parse("2026-09-05T14:30:00Z"));
+        assertThat(CandleInterval.ONE_HOUR.bucketStart(at))
+                .isEqualTo(Instant.parse("2026-09-05T14:00:00Z"));
+        assertThat(CandleInterval.FOUR_HOURS.bucketStart(at))
+                .isEqualTo(Instant.parse("2026-09-05T12:00:00Z"));
+        assertThat(CandleInterval.ONE_DAY.bucketStart(at))
+                .isEqualTo(Instant.parse("2026-09-05T00:00:00Z"));
+    }
+
+    @Test
+    void aTimeExactlyOnABoundaryOpensThatBucketRatherThanTheOneBefore() {
+        Instant onBoundary = Instant.parse("2026-09-05T14:00:00Z");
+
+        assertThat(CandleInterval.ONE_HOUR.bucketStart(onBoundary)).isEqualTo(onBoundary);
+        assertThat(CandleInterval.ONE_MINUTE.bucketStart(onBoundary)).isEqualTo(onBoundary);
+    }
+}

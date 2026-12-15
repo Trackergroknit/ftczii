@@ -1,0 +1,42 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+server:
+  port: 8083
+  forward-headers-strategy: native
+
+spring:
+  application:
+    name: admin-bff
+
+  config:
+    import: optional:file:./.env[.properties],optional:file:../.env[.properties]
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:mysql://localhost:3308/exchange?serverTimezone=UTC}
+    username: ${DATABASE_USER:exchange}
+    password: ${DATABASE_PASSWORD:exchange}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+exchange:
+  engine:
+    partition-count: ${ENGINE_PARTITION_COUNT}
+
+  treasury:
+    fee-account-email: fees@exchange
+    treasury-account-email: treasury@exchange
+
+  cors:
+    allowed-origin: ${ADMIN_WEB_ORIGIN:http://localhost:3001}

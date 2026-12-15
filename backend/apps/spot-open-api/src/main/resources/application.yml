@@ -1,0 +1,67 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+server:
+  port: 8080
+  forward-headers-strategy: native
+
+spring:
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://localhost:27018/marketdata}
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  application:
+    name: spot-open-api
+
+  config:
+    import: optional:file:./.env[.properties],optional:file:../.env[.properties]
+
+  datasource:
+    # serverTimezone=UTC must match the server, or timestamps shift.
+    url: ${DATABASE_URL:jdbc:mysql://localhost:3308/exchange?serverTimezone=UTC}
+    username: ${DATABASE_USER:exchange}
+    password: ${DATABASE_PASSWORD:exchange}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      # Anything weaker and a broker crash can lose an order the client was told is accepted.
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      # Its own group: sharing web-bff's would split the events between the two apps.
+      group-id: spot-open-api
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      auto-offset-reset: earliest
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+exchange:
+  copy:
+    quote-asset: USDT
+  rate-limit:
+    request-weight-per-minute: ${RATE_LIMIT_WEIGHT_PER_MINUTE:1200}
+    orders-per-ten-seconds: ${RATE_LIMIT_ORDERS_PER_10S:100}
+    orders-per-day: ${RATE_LIMIT_ORDERS_PER_DAY:1000}
+    ws-connections-per-ip: ${RATE_LIMIT_WS_CONNECTIONS_PER_IP:20}

@@ -1,0 +1,15 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+import type { Metadata } from "next";
+import { Shell } from "@/components/Shell";
+import { UserDetail } from "@/features/users/UserDetail";
+
+export const metadata: Metadata = { title: "Customer" };
+
+export default async function UserPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return (
+    <Shell>
+      <UserDetail id={Number(id)} />
+    </Shell>
+  );
+}

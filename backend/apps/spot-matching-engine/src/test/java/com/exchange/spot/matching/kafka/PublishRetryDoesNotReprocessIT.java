@@ -1,0 +1,159 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.spot.matching.kafka;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.exchange.common.kafka.Topics;
+import com.exchange.contracts.spot.v1.*;
+import com.exchange.spot.matching.engine.MatchingEngine;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.apache.kafka.clients.consumer.*;
+import org.apache.kafka.clients.producer.*;
+import org.apache.kafka.common.serialization.*;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringApplication;
+import org.springframework.context.ConfigurableApplicationContext;
+
+class PublishRetryDoesNotReprocessIT {
+
+    private static final String BOOTSTRAP = "localhost:9092";
+    private static final long PRICE = 6_325_000_000_000L;
+    private static final long RESTING_QTY = 1_000_000_000L;
+    private static final long MARKET_QTY = 300_000_000L;
+    private static final long MARKET_BUY_QUOTE_QTY = 18_975_000_000_000L;
+
+    @BeforeAll
+    static void requireInfrastructure() {
+        requirePort("kafka", 9092);
+        requirePort("minio", 9000);
+        EngineTestGuards.abortIfEngineAppIsRunning();
+    }
+
+    private static void requirePort(String service, int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("localhost", port), 500);
+        } catch (Exception e) {
+            Assumptions.abort(service + " not reachable -- run `docker compose up -d`");
+        }
+    }
+
+    @Test
+    @DisplayName("a market order whose publish must retry is matched exactly once, not twice")
+    void publish_retry_does_not_double_match() throws Exception {
+        String symbol = "PUBRETRY" + System.nanoTime();
+        String group = "pubretry-it-" + UUID.randomUUID();
+
+        try (ConfigurableApplicationContext engine = startEngine(group)) {
+            send(symbol, place(symbol, 1, Side.SIDE_SELL, PRICE, RESTING_QTY,
+                    OrderType.ORDER_TYPE_LIMIT, TimeInForce.TIME_IN_FORCE_GTC));
+            assertEquals(1, EngineTestGuards.awaitEvents(symbol, 1, Duration.ofSeconds(30)).size());
+
+            alterMaxMessageBytes("20");
+            try {
+                send(symbol, marketBuyByQuote(symbol, 2, MARKET_BUY_QUOTE_QTY));
+
+                assertEquals(1, EngineTestGuards.awaitEvents(symbol, 2, Duration.ofSeconds(10)).size(),
+                        "nothing new should have landed while every publish is failing");
+            } finally {
+                removeMaxMessageBytesOverride();
+            }
+
+            List<Event> events = EngineTestGuards.awaitEvents(symbol, 2, Duration.ofSeconds(30));
+            long tradeCount = events.stream()
+                    .filter(e -> e.getPayloadCase() == Event.PayloadCase.TRADE_EXECUTED)
+                    .count();
+            assertEquals(1, tradeCount, "the retried publish must not have re-matched the order");
+            Event trade = events.stream()
+                    .filter(e -> e.getPayloadCase() == Event.PayloadCase.TRADE_EXECUTED)
+                    .findFirst().orElseThrow();
+            assertEquals(MARKET_QTY, trade.getTradeExecuted().getQuantity(),
+                    "filled quantity must reflect exactly one match, not a doubled one");
+
+            send(symbol, place(symbol, 3, Side.SIDE_SELL, PRICE + 100, RESTING_QTY,
+                    OrderType.ORDER_TYPE_LIMIT, TimeInForce.TIME_IN_FORCE_GTC));
+            assertEquals(3, EngineTestGuards.awaitEvents(symbol, 3, Duration.ofSeconds(30)).size());
+        }
+    }
+
+    private static void alterMaxMessageBytes(String bytes) throws Exception {
+        runKafkaConfigs("--alter", "--add-config", "max.message.bytes=" + bytes);
+    }
+
+    private static void removeMaxMessageBytesOverride() throws Exception {
+        runKafkaConfigs("--alter", "--delete-config", "max.message.bytes");
+    }
+
+    private static void runKafkaConfigs(String... alterArgs) throws Exception {
+        List<String> command = new ArrayList<>(List.of(
+                "docker", "exec", "exchange-kafka",
+                "/opt/kafka/bin/kafka-configs.sh",
+                "--bootstrap-server", "localhost:9092",
+                "--entity-type", "topics", "--entity-name", Topics.SPOT_EVENTS));
+        command.addAll(List.of(alterArgs));
+        Process process = new ProcessBuilder(command).inheritIO().start();
+        int exit = process.waitFor();
+        if (exit != 0) {
+            throw new IllegalStateException("kafka-configs.sh exited " + exit);
+        }
+    }
+
+    private static ConfigurableApplicationContext startEngine(String group) {
+        return new SpringApplication(com.exchange.spot.matching.MatchingEngineApplication.class)
+                .run("--spring.main.web-application-type=none",
+                     "--spring.kafka.consumer.group-id=" + group,
+                     "--spring.kafka.bootstrap-servers=" + BOOTSTRAP);
+    }
+
+    private static void send(String symbol, byte[] payload) throws Exception {
+        try (KafkaProducer<String, byte[]> producer = new KafkaProducer<>(Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP,
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class))) {
+            producer.send(new ProducerRecord<>(Topics.SPOT_COMMANDS, symbol, payload)).get();
+        }
+    }
+
+    private static byte[] place(String symbol, long userId, Side side, long price, long qty,
+                                OrderType type, TimeInForce tif) {
+        PlaceOrder.Builder order = PlaceOrder.newBuilder()
+                .setOrderId(MatchingEngine.toBytes(UUID.randomUUID()))
+                .setUserId(userId).setSide(side)
+                .setOrderType(type).setTimeInForce(tif)
+                .setQuantity(qty)
+                .setMakerFeeBps(-2).setTakerFeeBps(7);
+        if (price > 0) {
+            order.setPrice(price);
+        }
+        return Command.newBuilder()
+                .setCommandId(MatchingEngine.toBytes(UUID.randomUUID()))
+                .setSymbol(symbol)
+                .setTimestampUs(System.currentTimeMillis() * 1_000)
+                .setPlaceOrder(order)
+                .build().toByteArray();
+    }
+
+    private static byte[] marketBuyByQuote(String symbol, long userId, long quoteOrderQty) {
+        PlaceOrder.Builder order = PlaceOrder.newBuilder()
+                .setOrderId(MatchingEngine.toBytes(UUID.randomUUID()))
+                .setUserId(userId).setSide(Side.SIDE_BUY)
+                .setOrderType(OrderType.ORDER_TYPE_MARKET)
+                .setTimeInForce(TimeInForce.TIME_IN_FORCE_UNSPECIFIED)
+                .setQuoteOrderQty(quoteOrderQty)
+                .setMakerFeeBps(-2).setTakerFeeBps(7);
+        return Command.newBuilder()
+                .setCommandId(MatchingEngine.toBytes(UUID.randomUUID()))
+                .setSymbol(symbol)
+                .setTimestampUs(System.currentTimeMillis() * 1_000)
+                .setPlaceOrder(order)
+                .build().toByteArray();
+    }
+}

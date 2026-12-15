@@ -1,0 +1,100 @@
+package com.exchange.spot.matching.kafka;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.exchange.common.kafka.Topics;
+import com.exchange.contracts.spot.v1.Command;
+import com.exchange.contracts.spot.v1.Event;
+import com.exchange.contracts.spot.v1.OrderType;
+import com.exchange.contracts.spot.v1.PlaceOrder;
+import com.exchange.contracts.spot.v1.Side;
+import com.exchange.contracts.spot.v1.TimeInForce;
+import com.exchange.spot.matching.engine.MatchingEngine;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.kafka.core.KafkaTemplate;
+
+@SpringBootTest
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class EndToEndIT {
+
+    private static final String BOOTSTRAP = "localhost:9092";
+    private static final long ONE = 100_000_000L;
+    private static final long PRICE = 6_325_000_000_000L;
+
+    @Autowired
+    private KafkaTemplate<String, byte[]> kafka;
+
+    @BeforeAll
+    static void requireInfrastructure() {
+        requirePort("kafka", 9092);
+        requirePort("minio", 9000);
+        EngineTestGuards.abortIfEngineAppIsRunning();
+    }
+
+    private static void requirePort(String service, int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("localhost", port), 500);
+        } catch (Exception e) {
+            Assumptions.abort(service + " not reachable -- run `docker compose up -d`");
+        }
+    }
+
+    @Test
+    @DisplayName("a resting order then a crossing order produce an accept and a trade")
+    void end_to_end() throws Exception {
+        String symbol = "ITTEST" + System.nanoTime();
+
+        kafka.send(Topics.SPOT_COMMANDS, symbol,
+                place(symbol, 1, Side.SIDE_SELL, PRICE, ONE)).get();
+        kafka.send(Topics.SPOT_COMMANDS, symbol,
+                place(symbol, 2, Side.SIDE_BUY, PRICE, ONE)).get();
+
+        List<Event> events = EngineTestGuards.awaitEvents(symbol, 2, Duration.ofSeconds(30));
+
+        assertEquals(2, events.size(), "expected an accept and a trade");
+
+        Event accepted = events.get(0);
+        assertEquals(Event.PayloadCase.ORDER_ACCEPTED, accepted.getPayloadCase());
+        assertEquals(1, accepted.getSequence());
+        assertEquals(ONE, accepted.getOrderAccepted().getRestingQuantity());
+
+        Event trade = events.get(1);
+        assertEquals(Event.PayloadCase.TRADE_EXECUTED, trade.getPayloadCase());
+        assertEquals(2, trade.getSequence());
+        assertEquals(PRICE, trade.getTradeExecuted().getPrice());
+        assertEquals(ONE, trade.getTradeExecuted().getQuantity());
+        assertEquals(7, trade.getTradeExecuted().getTakerFeeBps());
+        assertEquals(-2, trade.getTradeExecuted().getMakerFeeBps());
+        assertEquals(16, trade.getTradeExecuted().getTradeId().size());
+    }
+
+    private static byte[] place(String symbol, long userId, Side side, long price, long qty) {
+        return Command.newBuilder()
+                .setCommandId(MatchingEngine.toBytes(UUID.randomUUID()))
+                .setSymbol(symbol)
+                .setTimestampUs(System.currentTimeMillis() * 1_000)
+                .setPlaceOrder(PlaceOrder.newBuilder()
+                        .setOrderId(MatchingEngine.toBytes(UUID.randomUUID()))
+                        .setUserId(userId)
+                        .setSide(side)
+                        .setOrderType(OrderType.ORDER_TYPE_LIMIT)
+                        .setTimeInForce(TimeInForce.TIME_IN_FORCE_GTC)
+                        .setPrice(price)
+                        .setQuantity(qty)
+                        .setMakerFeeBps(-2)
+                        .setTakerFeeBps(7))
+                .build()
+                .toByteArray();
+    }
+}

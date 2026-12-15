@@ -1,0 +1,85 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+server:
+  port: 8081
+  # Behind nginx: restores the X-Forwarded-For client, from private ranges only (docs/reference/deployment.md).
+  forward-headers-strategy: native
+
+spring:
+  application:
+    name: web-bff
+
+  config:
+    import: optional:file:./.env[.properties],optional:file:../.env[.properties]
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:mysql://localhost:3308/exchange?serverTimezone=UTC}
+    username: ${DATABASE_USER:exchange}
+    password: ${DATABASE_PASSWORD:exchange}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    # db/seed is added by FLYWAY_LOCATIONS, never by default (docs/reference/migrations.md).
+    enabled: true
+    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
+
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://localhost:27018/marketdata}
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          # Off for Mailpit. A relay needs both: without STARTTLS the password crosses the network in the clear.
+          auth: ${MAIL_SMTP_AUTH:false}
+          starttls:
+            enable: ${MAIL_SMTP_STARTTLS:false}
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      # No group-id on purpose: the socket's group must be unique per instance (MarketWsConsumerGroup).
+      auto-offset-reset: latest
+
+exchange:
+  copy:
+    quote-asset: USDT
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+  mail:
+    # LoggingMailer logs live codes, so production must set `smtp`.
+    mode: ${MAIL_MODE:log}
+    # Must be a domain the provider may send for, or SPF/DKIM fail and the mail is silently filtered.
+    from: ${MAIL_FROM:no-reply@localhost}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

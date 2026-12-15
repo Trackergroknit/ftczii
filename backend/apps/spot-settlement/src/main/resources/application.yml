@@ -1,0 +1,84 @@
+server:
+  port: ${SETTLEMENT_MANAGEMENT_PORT:8091}
+
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  application:
+    name: spot-settlement
+
+  task:
+    scheduling:
+      pool:
+        size: 2
+
+  config:
+    import: optional:file:./.env[.properties],optional:file:../.env[.properties]
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:mysql://localhost:3308/exchange?serverTimezone=UTC}
+    username: ${DATABASE_USER:exchange}
+    password: ${DATABASE_PASSWORD:exchange}
+    hikari:
+      maximum-pool-size: ${SETTLEMENT_DB_POOL_SIZE:60}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 200
+
+  flyway:
+    enabled: true
+    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # Not the default StringSerializer: it cannot take a protobuf byte[], and fails with only a logged warning.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: "1"
+      properties:
+        max.block.ms: 1000
+        # Must stay <= delivery.timeout.ms minus linger.ms, or every publish throws while the app starts fine.
+        request.timeout.ms: 2000
+        delivery.timeout.ms: 5000
+    consumer:
+      group-id: spot-settlement
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      auto-offset-reset: earliest
+      # Committed by hand once the batch is durably written; auto-commit could mark unwritten work done.
+      enable-auto-commit: false
+      properties:
+        max.poll.records: 2000
+    listener:
+      type: batch
+      ack-mode: manual
+
+      poll-timeout: 3000
+      no-poll-threshold: 3
+      monitor-interval: 10s
+
+exchange:
+  treasury:
+    fee-account-email: fees@exchange
+    sweep-interval-ms: 60000
+    rollup-interval-ms: 300000
+    verify-cron: "0 17 3 * * *"
+
+  fee:
+    tier-cron: "0 20 0 * * *"
+    volume-asset: USDT
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

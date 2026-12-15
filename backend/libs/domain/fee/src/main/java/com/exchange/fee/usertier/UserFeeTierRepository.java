@@ -1,0 +1,16 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.fee.usertier;
+
+import com.exchange.fee.FeeProduct;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+public interface UserFeeTierRepository extends JpaRepository<UserFeeTier, Long> {
+
+    Optional<UserFeeTier> findByUserIdAndProduct(Long userId, FeeProduct product);
+
+    List<UserFeeTier> findByUserId(Long userId);
+
+    List<UserFeeTier> findByProduct(FeeProduct product);
+}

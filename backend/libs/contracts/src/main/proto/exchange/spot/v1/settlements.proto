@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package exchange.spot.v1;
+
+import "exchange/spot/v1/common.proto";
+
+option java_package = "com.exchange.contracts.spot.v1";
+option java_multiple_files = true;
+
+// May lose messages: published after commit, a failure dropped, never retried into the path that moved money.
+
+message Settlement {
+  int64 user_id = 1;
+
+  int64 timestamp_us = 2;
+
+  oneof payload {
+    FillSettled fill_settled = 10;
+    BalanceChanged balance_changed = 11;
+  }
+}
+
+message FillSettled {
+  bytes trade_id = 1;
+
+  bytes order_id = 2;
+
+  string symbol = 3;
+
+  int64 price = 4;
+  int64 quantity = 5;
+  int64 quote_quantity = 6;
+
+  Side side = 7;
+
+  bool is_maker = 8;
+
+  // Negative is a rebate. Charged in the asset this user received.
+  int64 fee = 9;
+  int64 fee_asset_id = 10;
+}
+
+// Absolute, not a delta, and only the asset that changed: this topic guarantees neither exactly-once nor order.
+message BalanceChanged {
+  int64 asset_id = 1;
+
+  int64 free = 2;
+  int64 locked = 3;
+
+  // The balance row's version: a consumer discards any message not newer than what it holds, per (user, asset).
+  int64 version = 4;
+}

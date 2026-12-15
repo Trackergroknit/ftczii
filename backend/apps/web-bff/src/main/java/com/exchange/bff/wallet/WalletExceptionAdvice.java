@@ -1,0 +1,29 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.bff.wallet;
+
+import com.exchange.bff.common.errors.BffHttpErrorCode;
+import com.exchange.core.api.response.HttpApiResponse;
+import com.exchange.wallet.asset.exception.AssetExceptions.AssetNotFoundException;
+import com.exchange.wallet.balance.exception.BalanceExceptions.InsufficientBalanceException;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice
+public class WalletExceptionAdvice {
+
+    @ExceptionHandler(InsufficientBalanceException.class)
+    public ResponseEntity<HttpApiResponse<Void>> handleInsufficientBalance(
+            InsufficientBalanceException e) {
+        return respond(BffHttpErrorCode.INSUFFICIENT_BALANCE, e.getMessage());
+    }
+
+    @ExceptionHandler(AssetNotFoundException.class)
+    public ResponseEntity<HttpApiResponse<Void>> handleAssetNotFound(AssetNotFoundException e) {
+        return respond(BffHttpErrorCode.ASSET_NOT_FOUND, e.getMessage());
+    }
+
+    private ResponseEntity<HttpApiResponse<Void>> respond(BffHttpErrorCode code, String message) {
+        return ResponseEntity.status(code.getStatus()).body(HttpApiResponse.error(code, message));
+    }
+}

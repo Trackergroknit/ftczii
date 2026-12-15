@@ -1,0 +1,53 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.marketdata.tape;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+
+import com.exchange.marketdata.candle.Market;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+@ExtendWith(MockitoExtension.class)
+class TradeTapeServiceTest {
+
+    private static final String SYMBOL = "BTCUSDT";
+    private static final long ONE = 100_000_000L;
+
+    @Mock
+    private TradeTapeRepository tapes;
+
+    private TradeTapeService service() {
+        return new TradeTapeService(tapes);
+    }
+
+    @Test
+    void aLimitTakesTheNewestTradesNotTheOldest() {
+        stored(trade(1, 100), trade(2, 101), trade(3, 102), trade(4, 103));
+
+        assertThat(service().recent(Market.SPOT, SYMBOL, 2))
+                .extracting(PublicTrade::sequence)
+                .containsExactly(4L, 3L);
+    }
+
+    private void stored(PublicTrade... oldestFirst) {
+        TradeTape tape = new TradeTape();
+        ReflectionTestUtils.setField(tape, "id", TradeTape.idOf(Market.SPOT, SYMBOL));
+        ReflectionTestUtils.setField(tape, "market", Market.SPOT);
+        ReflectionTestUtils.setField(tape, "symbol", SYMBOL);
+        ReflectionTestUtils.setField(tape, "trades", new ArrayList<>(List.of(oldestFirst)));
+        when(tapes.find(Market.SPOT, SYMBOL)).thenReturn(Optional.of(tape));
+    }
+
+    private static PublicTrade trade(long sequence, long wholePrice) {
+        return new PublicTrade(sequence, wholePrice * ONE, ONE, wholePrice * ONE,
+                "BUY", Instant.EPOCH.plusSeconds(sequence));
+    }
+}

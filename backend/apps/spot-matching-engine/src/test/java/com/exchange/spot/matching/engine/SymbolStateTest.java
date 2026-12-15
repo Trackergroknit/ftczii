@@ -1,0 +1,145 @@
+package com.exchange.spot.matching.engine;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.protobuf.ByteString;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
+class SymbolStateTest {
+
+    private static final long T = 1_700_000_000_000_000L;
+
+    @Nested
+    @DisplayName("sequence")
+    class Sequence {
+
+        @Test
+        void starts_at_one_so_zero_can_mean_nothing_yet() {
+            SymbolState state = new SymbolState("BTCUSDT", 0);
+
+            assertEquals(0, state.currentSequence());
+            assertEquals(1, state.nextSequence());
+            assertEquals(2, state.nextSequence());
+        }
+    }
+
+    @Nested
+    @DisplayName("command ids")
+    class CommandIds {
+
+        private final SymbolState state = new SymbolState("BTCUSDT", 0);
+
+        @Test
+        void the_first_sight_of_an_id_is_new_and_the_second_is_a_repeat() {
+            ByteString id = MatchingEngine.toBytes(UUID.randomUUID());
+
+            assertTrue(state.firstSightOf(id));
+            assertFalse(state.firstSightOf(id));
+            assertTrue(state.firstSightOf(MatchingEngine.toBytes(UUID.randomUUID())));
+        }
+
+        @Test
+        @DisplayName("an id-less command is never a repeat: one producer bug must not swallow a market")
+        void an_empty_id_is_always_new() {
+            assertTrue(state.firstSightOf(ByteString.EMPTY));
+            assertTrue(state.firstSightOf(ByteString.EMPTY));
+        }
+
+        @Test
+        @DisplayName("the memory is bounded, and it is the oldest id that is forgotten")
+        void the_oldest_id_is_forgotten_past_the_bound() {
+            ByteString oldest = MatchingEngine.toBytes(UUID.randomUUID());
+            ByteString second = MatchingEngine.toBytes(UUID.randomUUID());
+            state.firstSightOf(oldest);
+            state.firstSightOf(second);
+            for (int i = 2; i < SymbolState.MAX_REMEMBERED_COMMANDS; i++) {
+                state.firstSightOf(MatchingEngine.toBytes(UUID.randomUUID()));
+            }
+            assertFalse(state.firstSightOf(oldest), "still remembered at exactly the bound");
+
+            state.firstSightOf(MatchingEngine.toBytes(UUID.randomUUID()));
+
+            assertFalse(state.firstSightOf(second), "only the oldest is evicted");
+            assertTrue(state.firstSightOf(oldest), "and the oldest was");
+        }
+
+        @Test
+        @DisplayName("a restore carries the ids back in the same order, so eviction continues where it left off")
+        void restore_preserves_the_order() {
+            ByteString a = MatchingEngine.toBytes(UUID.randomUUID());
+            ByteString b = MatchingEngine.toBytes(UUID.randomUUID());
+            state.firstSightOf(a);
+            state.firstSightOf(b);
+
+            SymbolState restored = new SymbolState("BTCUSDT", 0);
+            restored.restoreCounters(0, 0, state.recentCommandIds());
+
+            assertEquals(List.of(a, b), restored.recentCommandIds());
+            assertFalse(restored.firstSightOf(a));
+            assertFalse(restored.firstSightOf(b));
+        }
+    }
+
+    @Nested
+    @DisplayName("trade ids")
+    class TradeIds {
+
+        @Test
+        @DisplayName("identical inputs give an identical id — this is what replay depends on")
+        void deterministic_across_instances() {
+            SymbolState first = new SymbolState("BTCUSDT", 3);
+            SymbolState second = new SymbolState("BTCUSDT", 3);
+            first.nextSequence();
+            second.nextSequence();
+
+            assertEquals(first.tradeId(T), second.tradeId(T));
+        }
+
+        @Test
+        void a_later_sequence_gives_a_different_id() {
+            SymbolState state = new SymbolState("BTCUSDT", 0);
+            state.nextSequence();
+            UUID first = state.tradeId(T);
+            state.nextSequence();
+
+            assertNotEquals(first, state.tradeId(T));
+        }
+
+        @Test
+        @DisplayName("two markets at the same sequence and instant do not collide")
+        void unique_across_symbols() {
+            Set<UUID> ids = new HashSet<>();
+            String[] symbols = {
+                    "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT",
+                    "ADAUSDT", "AVAXUSDT", "LINKUSDT", "BTCUSDC", "ETHBTC"};
+            for (String symbol : symbols) {
+                SymbolState state = new SymbolState(symbol, 0);
+                state.nextSequence();
+                ids.add(state.tradeId(T));
+            }
+            assertEquals(symbols.length, ids.size(), "a hash collision would reuse a trade id");
+        }
+
+        @Test
+        @DisplayName("ids sort by time, so the BINARY(16) primary key does not fragment")
+        void time_ordered() {
+            SymbolState state = new SymbolState("BTCUSDT", 0);
+            state.nextSequence();
+
+            long earlier = state.tradeId(T).getMostSignificantBits();
+            long later = state.tradeId(T + 5_000_000).getMostSignificantBits();
+
+            assertTrue(later > earlier,
+                    "a random id would insert anywhere and split B-tree pages");
+        }
+    }
+}

@@ -1,0 +1,15 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+import type { Metadata } from "next";
+import { Shell } from "@/components/Shell";
+import { OrderDetail } from "@/features/orders/OrderDetail";
+
+export const metadata: Metadata = { title: "Order" };
+
+export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return (
+    <Shell>
+      <OrderDetail id={id} />
+    </Shell>
+  );
+}

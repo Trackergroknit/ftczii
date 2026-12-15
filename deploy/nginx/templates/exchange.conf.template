@@ -1,0 +1,73 @@
+server_tokens off;
+gzip          on;
+gzip_types    text/plain text/css application/json application/javascript text/javascript image/svg+xml;
+
+client_max_body_size 1m;
+
+# The apps read the client address from these (forward-headers-strategy: native): rate limits, audit rows.
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+proxy_http_version 1.1;
+proxy_set_header   Host              $host;
+proxy_set_header   X-Real-IP         $remote_addr;
+proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+proxy_set_header   X-Forwarded-Proto $scheme;
+proxy_set_header   X-Forwarded-Host  $host;
+proxy_set_header   Upgrade           $http_upgrade;
+proxy_set_header   Connection        $connection_upgrade;
+proxy_read_timeout 90s;
+proxy_send_timeout 90s;
+
+add_header X-Content-Type-Options nosniff always;
+add_header X-Frame-Options DENY always;
+add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 80;
+    server_name app.localhost app.${EXCHANGE_DOMAIN};
+
+    set $web_bff http://web-bff:8081;
+    set $web     http://web:3000;
+    location /bff/ { proxy_pass $web_bff; }
+    location /     { proxy_pass $web; }
+}
+
+server {
+    listen 80;
+    server_name api.localhost api.${EXCHANGE_DOMAIN};
+
+    set $open_api http://spot-open-api:8080;
+    location / { proxy_pass $open_api; }
+}
+
+server {
+    listen 80;
+    server_name docs.localhost docs.${EXCHANGE_DOMAIN};
+
+    set $docs http://api-docs:80;
+    location / { proxy_pass $docs; }
+}
+
+server {
+    listen 80;
+    server_name admin.localhost admin.${EXCHANGE_DOMAIN};
+
+    include /etc/nginx/admin-allowlist.conf;
+    error_page 403 = @denied;
+    location @denied {
+        default_type text/plain;
+        return 403 "Staff console: your address $remote_addr is not on the allowlist (deploy/nginx/admin-allowlist.conf).\nOn a laptop, set ADMIN_ALLOWLIST=./deploy/nginx/admin-allowlist.local.conf in backend/.env and restart nginx.\n";
+    }
+
+    set $admin_bff http://admin-bff:8083;
+    set $admin     http://admin:3001;
+    location /admin/ { proxy_pass $admin_bff; }
+    location /       { proxy_pass $admin; }
+}

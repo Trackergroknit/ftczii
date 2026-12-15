@@ -1,0 +1,34 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.admin.audit;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Collection;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface AdminAuditRepository extends JpaRepository<AdminAuditEntry, Long> {
+
+    List<AdminAuditEntry> findByActionInOrderByIdDesc(Collection<AdminAction> actions, Pageable pageable);
+
+    long countByActionAndTargetIdAndCreatedAtAfter(AdminAction action, String targetId, Instant after);
+
+    long countByActionAndIpAddressAndCreatedAtAfter(AdminAction action, String ipAddress, Instant after);
+
+    @Query("""
+            SELECT e FROM AdminAuditEntry e
+             WHERE (:adminId IS NULL OR e.adminId = :adminId)
+               AND (:action IS NULL OR e.action = :action)
+               AND (:targetType IS NULL OR e.targetType = :targetType)
+               AND (:targetId IS NULL OR e.targetId = :targetId)
+               AND (:from IS NULL OR e.createdAt >= :from)
+               AND (:to IS NULL OR e.createdAt < :to)
+             ORDER BY e.id DESC
+            """)
+    Page<AdminAuditEntry> search(@Param("adminId") Long adminId, @Param("action") AdminAction action,
+                                 @Param("targetType") String targetType, @Param("targetId") String targetId,
+                                 @Param("from") Instant from, @Param("to") Instant to, Pageable pageable);
+}

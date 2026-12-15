@@ -1,0 +1,40 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+package com.exchange.marketdata.ingest;
+
+import com.exchange.common.kafka.Topics;
+import com.exchange.contracts.spot.v1.DepthLevelChanged;
+import com.exchange.contracts.spot.v1.Side;
+import com.exchange.marketdata.depth.BookSide;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.stereotype.Component;
+
+@Component
+public class DepthUpdatePublisher implements LevelChangeSink {
+
+    private static final Logger log = LoggerFactory.getLogger(DepthUpdatePublisher.class);
+
+    private final KafkaTemplate<String, byte[]> kafka;
+
+    public DepthUpdatePublisher(KafkaTemplate<String, byte[]> kafka) {
+        this.kafka = kafka;
+    }
+
+    @Override
+    public void publish(List<LevelChange> changes) {
+        for (LevelChange c : changes) {
+            DepthLevelChanged message = DepthLevelChanged.newBuilder()
+                    .setSymbol(c.symbol()).setSequence(c.sequence())
+                    .setSide(c.side() == BookSide.BID ? Side.SIDE_BUY : Side.SIDE_SELL)
+                    .setPrice(c.price()).setQuantity(c.quantity())
+                    .build();
+            kafka.send(Topics.SPOT_DEPTH, c.symbol(), message.toByteArray()).whenComplete((r, e) -> {
+                if (e != null) {
+                    log.warn("could not publish a depth change for {} at sequence {}; a client resyncs", c.symbol(), c.sequence(), e);
+                }
+            });
+        }
+    }
+}

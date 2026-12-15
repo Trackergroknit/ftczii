@@ -1,0 +1,47 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+server:
+  port: ${MARKET_DATA_MANAGEMENT_PORT:8092}
+
+spring:
+  application:
+    name: market-data
+
+  config:
+    import: optional:file:./.env[.properties],optional:file:../.env[.properties]
+
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://localhost:27018/marketdata}
+      auto-index-creation: true
+
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: "1"
+    consumer:
+      group-id: market-data
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      # earliest: a new deployment builds the projections by replaying the whole topic.
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      properties:
+        max.poll.records: 2000
+    listener:
+      type: batch
+      ack-mode: manual
+      concurrency: ${MARKET_DATA_CONCURRENCY:8}
+      poll-timeout: 3000
+      no-poll-threshold: 3
+      monitor-interval: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
